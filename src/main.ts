@@ -54,7 +54,7 @@ function openReview(record: GameRecord) {
   review?.close();
   const onChange = (v: ReviewView) => { board.render(v.board); reviewPanel.render(r, v); };
   const r = new ReviewSession({
-    record, onChange, analyze: (fen) => controller.analyzePosition(fen),
+    record, onChange, analyze: (pos) => controller.analyzePosition(pos),
     // Only refresh a game that is still kept: it may have been taken back or pushed out meanwhile.
     onFilled: (g) => { if (loadGames(localStorage).some((x) => x.id === g.id)) saveGame(localStorage, g); },
   });

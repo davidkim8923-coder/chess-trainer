@@ -20,12 +20,13 @@ function nodeEngine(): { engine: UciEngine; quit(): void } {
 
 async function playGame(engine: UciEngine, white: number, black: number): Promise<'w' | 'b' | null> {
   const g = new GameSession('w');
+  await engine.newGame();
   for (let ply = 0; ply < MAX_PLIES; ply++) {
     const st = g.status();
     if (st.over) return st.winner;
     const level = g.turn() === 'w' ? white : black;
     const opts = computerAnalyzeOptions(level);
-    const lines = await engine.analyze(g.fen(), opts, strengthFor(level));
+    const lines = await engine.analyze(g.position(), opts, strengthFor(level));
     const legal = g.legalMoves().map((m) => m.from + m.to + (m.promotion ?? ''));
     g.play(pickComputerMove(lines, legal, level, Math.random)) ?? g.play(legal[0]);
   }

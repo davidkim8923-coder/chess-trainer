@@ -21,17 +21,37 @@ export const pieceValue = (t: PieceSymbol): number => VALUES[t];
 export const pieceNameWithSubject = (t: PieceSymbol): string => NAMES[t];
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
 
+const kingOf = (chess: Chess, c: Color) => chess.findPiece({ type: 'k', color: c })[0];
+
+/**
+ * The board after the piece on `from` takes on `to`, whoever's turn it is; null if that exposes its own king.
+ * A check that is already there only rules the capture out if it is made at once (`now`).
+ */
+function take(chess: Chess, from: CjsSquare, to: CjsSquare, now = false): Chess | null {
+  const piece = chess.get(from)!;
+  const after = new Chess(chess.fen(), { skipValidation: true });
+  after.remove(from);
+  after.remove(to);
+  after.put(piece, to);
+  const king = kingOf(after, piece.color);
+  if (!king) return after;
+  const checkers = after.attackers(king, other(piece.color));
+  const before = now || piece.type === 'k' ? [] : chess.attackers(king, other(piece.color));
+  return checkers.some((sq) => !before.includes(sq)) ? null : after;
+}
+
+const canTakeBack = (after: Chess, sq: CjsSquare, c: Color) => after.attackers(sq, c).some((d) => take(after, d, sq, true));
+
 function isHanging(chess: Chess, sq: CjsSquare): boolean {
   const piece = chess.get(sq);
   if (!piece || piece.type === 'k') return false;
-  const attackers = chess.attackers(sq, other(piece.color));
-  if (attackers.length === 0) return false;
-  if (chess.attackers(sq, piece.color).length === 0) return true;
-  const cheapest = Math.min(...attackers.map((a) => VALUES[chess.get(a)!.type] || 100));
-  return cheapest < VALUES[piece.type];
+  return chess.attackers(sq, other(piece.color)).some((a) => {
+    const after = take(chess, a, sq);
+    return after && ((VALUES[chess.get(a)!.type] || 100) < VALUES[piece.type] || !canTakeBack(after, sq, piece.color));
+  });
 }
 
-/** Non-king pieces of `color` that the opponent attacks and that are undefended or attacked by a cheaper piece. */
+/** Non-king pieces of `color` that the opponent attacks and that are undefended or attacked by a cheaper piece. Pinned pieces neither attack nor defend. */
 export function hangingPieces(fen: string, color: Color): Square[] {
   const chess = new Chess(fen);
   const out: Square[] = [];
@@ -52,8 +72,9 @@ export function forkTargets(fen: string, move: string): Square[] {
   for (const row of chess.board()) for (const p of row) {
     if (!p || p.color === mover.color) continue;
     if (!chess.attackers(p.square, mover.color).includes(m.to)) continue;
-    const defended = chess.attackers(p.square, p.color).length > 0;
-    if (p.type === 'k' || VALUES[p.type] > VALUES[mover.type] || !defended) targets.push(p.square);
+    if (p.type === 'k') { targets.push(p.square); continue; }
+    const after = take(chess, m.to, p.square);
+    if (after && (VALUES[p.type] > VALUES[mover.type] || !canTakeBack(after, p.square, p.color))) targets.push(p.square);
   }
   return targets;
 }

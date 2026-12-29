@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js';
-import type { AnalyzeOptions, Engine, EngineLine, StrengthSetting } from '../src/core/types';
+import type { AnalyzeOptions, Engine, EngineLine, Position, StrengthSetting } from '../src/core/types';
 
 export const key = (fen: string) => fen.split(' ').slice(0, 2).join(' ');
 export const line = (move: string, cp = 0, multipv = 1): EngineLine => ({ multipv, depth: 12, score: { kind: 'cp', value: cp }, move, pv: [move] });
@@ -9,11 +9,12 @@ export const fenAfter = (uciMoves: string, start?: string) => {
   return c.fen();
 };
 
-type Call = { fen: string; opts: AnalyzeOptions; strength: StrengthSetting };
+type Call = { fen: string; pos: Position; opts: AnalyzeOptions; strength: StrengthSetting };
 
 /** Answers analyze() from registered positions; unregistered positions get their first legal move at 0 cp. */
 export class FakeEngine implements Engine {
   calls: Call[] = [];
+  newGames = 0;
   private answers = new Map<string, EngineLine[]>();
   private holdPred: ((c: Call) => boolean) | null = null;
   private held: (() => void) | null = null;
@@ -26,8 +27,11 @@ export class FakeEngine implements Engine {
 
   async init() { if (this.failWith) throw this.failWith; }
 
-  async analyze(fen: string, opts: AnalyzeOptions, strength: StrengthSetting): Promise<EngineLine[]> {
-    const call = { fen, opts, strength };
+  async newGame() { this.newGames++; }
+
+  async analyze(pos: Position, opts: AnalyzeOptions, strength: StrengthSetting): Promise<EngineLine[]> {
+    const fen = fenAfter(pos.moves.join(' '), pos.startFen);
+    const call = { fen, pos, opts, strength };
     this.calls.push(call);
     if (this.failWith) throw this.failWith;
     if (this.holdPred?.(call)) await new Promise<void>((r) => { this.held = r; });

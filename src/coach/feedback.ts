@@ -1,7 +1,8 @@
 import { Chess } from 'chess.js';
 import { captureKind, forkTargets, hangingPieces, pieceNameWithSubject, pieceNamesAsObject } from '../core/tactics';
+import { replay } from '../core/game';
 import { uciToMove } from './hints';
-import type { Color, Eval, Grade, Score } from '../core/types';
+import type { Color, Eval, Grade, Position, Score } from '../core/types';
 
 export const GRADE_LABEL: Record<Grade, string> = { good: '좋은 수', inaccuracy: '부정확', mistake: '실수', blunder: '큰 실수' };
 
@@ -22,13 +23,15 @@ export function gradeMove(beforeCp: number, afterCp: number, mateAllowed: boolea
   return 'blunder';
 }
 
-type Mistake = { fenBefore: string; fenAfter: string; user: Color; before: Eval; after: Eval; byComputer?: boolean };
+/** `line`: the game up to and including the move. */
+type Mistake = { fenBefore: string; fenAfter: string; line?: Position; user: Color; before: Eval; after: Eval; byComputer?: boolean };
 
 /**
  * Why a move was a mistake, most concrete reason first. `user` is the side that moved. With `byComputer` the text
  * speaks about the computer's move to the user, and never names the user's best reply: that is theirs to find.
  */
 export function explainMistake(a: Mistake): string {
+  if (repeats(a)) return `${a.byComputer ? '내' : '상대'}가 같은 모양을 3번째로 만들어 무승부로 끝낼 수 있어요`;
   if (allowsMate(a.before.score, a.after.score)) return `${a.byComputer ? '나' : '상대'}에게 체크메이트를 허용해요`;
   if (isMate(a.before.score, 1) && !isMate(a.after.score, -1)) return '체크메이트할 기회를 놓쳤어요';
   const was = hangingPieces(a.fenBefore, a.user);
@@ -42,6 +45,12 @@ export function explainMistake(a: Mistake): string {
     if (kind === 'cheaper') return `이 수로 ${name} 더 값싼 기물에게 잡혀요`;
   }
   return forked(a) ?? missed(a) ?? positional(a);
+}
+
+/** The best reply brings the same position about for the third time. */
+function repeats(a: Mistake): boolean {
+  if (!a.line || !a.after.move) return false;
+  try { return replay({ ...a.line, moves: [...a.line.moves, a.after.move] }).isThreefoldRepetition(); } catch { return false; }
 }
 
 // Every reason below is a fact about the board after the engine's best move. What happens several moves later

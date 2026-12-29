@@ -1,5 +1,12 @@
 import { Chess, type Move } from 'chess.js';
-import type { Color, EndReason, MoveInput, Square } from './types';
+import type { Color, EndReason, MoveInput, Position, Square } from './types';
+
+/** The board after the moves of `pos`, with its history. Throws on an illegal move. */
+export function replay(pos: Position): Chess {
+  const c = new Chess(pos.startFen);
+  for (const m of pos.moves) c.move({ from: m.slice(0, 2), to: m.slice(2, 4), promotion: m[4] });
+  return c;
+}
 
 export type GameStatus = { over: false } | { over: true; reason: EndReason; winner: Color | null };
 
@@ -26,6 +33,7 @@ export class GameSession {
   pgn(): string { return moveText(this.chess); }
   /** The moves on the board now, as UCI; taken-back moves are not in it. */
   moves(): string[] { return this.chess.history({ verbose: true }).map((m) => m.from + m.to + (m.promotion ?? '')); }
+  position(): Position { return { startFen: this.startFen, moves: this.moves() }; }
   turn(): Color { return this.chess.turn(); }
   moveNumber(): number { return this.chess.moveNumber(); }
   inCheck(): boolean { return this.chess.inCheck(); }

@@ -2,7 +2,7 @@ import { Chess } from 'chess.js';
 import { allowsMate, explainMistake, gradeMove } from '../coach/feedback';
 import { buildHint, uciToMove } from '../coach/hints';
 import { userCp } from '../core/score';
-import type { Color, Eval, Grade } from '../core/types';
+import type { Color, Eval, Grade, Position } from '../core/types';
 import type { GameRecord } from '../progress/games';
 
 export interface ReviewStep {
@@ -26,7 +26,7 @@ export function finalEval(r: GameRecord, fen: string): Eval | null {
   return r.reason === 'threefold' ? { score: { kind: 'cp', value: 0 }, move: '' } : terminalEval(fen);
 }
 
-export function gradeStep(a: { fenBefore: string; fenAfter: string; mover: Color; before: Eval; after: Eval; byComputer: boolean }): { grade: Grade; text: string } {
+export function gradeStep(a: { fenBefore: string; fenAfter: string; line?: Position; mover: Color; before: Eval; after: Eval; byComputer: boolean }): { grade: Grade; text: string } {
   const other: Color = a.mover === 'w' ? 'b' : 'w';
   const grade = gradeMove(userCp(a.before.score, a.mover, a.mover), userCp(a.after.score, other, a.mover), allowsMate(a.before.score, a.after.score));
   if (grade !== 'mistake' && grade !== 'blunder') return { grade, text: '' };
@@ -47,7 +47,7 @@ export function buildReview(r: GameRecord): ReviewStep[] {
     const byUser = color === r.userColor;
     const best = r.evals[i] ?? null;
     const after = r.evals[i + 1] ?? (i === r.moves.length - 1 ? finalEval(r, fenAfter) : null);
-    const graded = best && after ? gradeStep({ fenBefore, fenAfter, mover: color, before: best, after, byComputer: !byUser }) : { grade: null, text: '' };
+    const graded = best && after ? gradeStep({ fenBefore, fenAfter, line: { startFen: r.startFen, moves: r.moves.slice(0, i + 1) }, mover: color, before: best, after, byComputer: !byUser }) : { grade: null, text: '' };
     return {
       san, uci, moveNumber, color, byUser, fenBefore, fenAfter, ...graded, best, isBest: best?.move === uci,
       bestSan: best ? new Chess(fenBefore).move(uciToMove(best.move)).san : '',

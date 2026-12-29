@@ -1,7 +1,7 @@
 import { Chess, type Move } from 'chess.js';
 import { GameSession } from '../core/game';
 import { userCp } from '../core/score';
-import type { Color, Engine, EngineLine, EndReason, Eval, GameResult, Grade, Hint, MoveInput, Progress, RuleKey, Square } from '../core/types';
+import type { Color, Engine, EngineLine, EndReason, Eval, GameResult, Grade, Hint, MoveInput, Position, Progress, RuleKey, Square } from '../core/types';
 import { buildAskAiText } from '../coach/ask-ai';
 import { GRADE_LABEL, allowsMate, explainMistake, gradeMove } from '../coach/feedback';
 import { buildHint, uciToMove } from '../coach/hints';
@@ -118,6 +118,7 @@ export class Controller {
     this.chosenLevel = null;
     this.counts = { mistakes: 0, blunders: 0, hintsUsed: 0 };
     this.feedback = null; this.summary = null; this.intros = []; this.evals = new Map(); this.reviewId = null;
+    this.eng().newGame().catch(() => this.fail());
     if (this.session.turn() === userColor) this.enterUserTurn();
     else await this.computerTurn();
   }
@@ -135,10 +136,10 @@ export class Controller {
     if (this.session.status().over) return this.finishGame();
     this.phase = 'checking-move';
     this.emit();
-    const fenAfter = this.session.fen();
+    const fenAfter = this.session.fen(), line = this.session.position();
     let before: EngineLine | null, after: EngineLine | null;
     try {
-      [before, after] = await Promise.all([beforeAnalysis, this.evaluate(fenAfter)]);
+      [before, after] = await Promise.all([beforeAnalysis, this.evaluate()]);
     } catch { return this.fail(); }
     if (t !== this.token) return;
     let grade: Grade = 'good';
@@ -148,7 +149,7 @@ export class Controller {
       if (grade === 'mistake') this.counts.mistakes++;
       if (grade === 'blunder') this.counts.blunders++;
       if (this.progress.feedbackOn) {
-        const text = grade === 'mistake' || grade === 'blunder' ? explainMistake({ fenBefore, fenAfter, user, before, after }) : '';
+        const text = grade === 'mistake' || grade === 'blunder' ? explainMistake({ fenBefore, fenAfter, line, user, before, after }) : '';
         this.feedback = { grade, label: GRADE_LABEL[grade], text };
       }
     }
@@ -201,9 +202,9 @@ export class Controller {
   }
 
   /** Looks at any position without touching the game, for the review. */
-  async analyzePosition(fen: string): Promise<Eval | null> {
+  async analyzePosition(pos: Position): Promise<Eval | null> {
     await this.ready;
-    return (await this.eng().analyze(fen, USER_ANALYSIS, { limit: false }))[0] ?? null;
+    return (await this.eng().analyze(pos, USER_ANALYSIS, { limit: false }))[0] ?? null;
   }
 
   resign(): void {
@@ -252,8 +253,7 @@ export class Controller {
     this.phase = 'user-turn';
     this.hintData = null;
     this.hintedHere = false;
-    const fen = this.session.fen();
-    this.analysis = this.evaluate(fen);
+    this.analysis = this.evaluate();
     this.analysis.catch(() => this.fail());
     // Cards about a move that is no longer possible go away; they come back the next time it is.
     this.intros = this.intros.filter((i) => !i.available);
@@ -270,7 +270,7 @@ export class Controller {
     let lines: EngineLine[];
     try {
       [lines] = await Promise.all([
-        this.eng().analyze(this.session.fen(), computerAnalyzeOptions(level), strengthFor(level)),
+        this.eng().analyze(this.session.position(), computerAnalyzeOptions(level), strengthFor(level)),
         this.sleep(MIN_THINK_MS),
       ]);
     } catch { return this.fail(); }
@@ -328,10 +328,10 @@ export class Controller {
 
   private san(m: MoveInput): string { return sanIn(this.session.fen(), m); }
 
-  /** Full-strength look at a position, the same one that move grades and the review use. */
-  private async evaluate(fen: string): Promise<EngineLine | null> {
-    const evals = this.evals;
-    const line = (await this.eng().analyze(fen, USER_ANALYSIS, { limit: false }))[0] ?? null;
+  /** Full-strength look at the current position, the same one that move grades and the review use. */
+  private async evaluate(): Promise<EngineLine | null> {
+    const evals = this.evals, fen = this.session.fen();
+    const line = (await this.eng().analyze(this.session.position(), USER_ANALYSIS, { limit: false }))[0] ?? null;
     if (line) evals.set(fen, { score: line.score, move: line.move });
     return line;
   }

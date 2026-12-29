@@ -17,7 +17,7 @@ function open(over: Partial<GameRecord> = {}, engine = new FakeEngine()) {
   const record: GameRecord = { id: 'g', endedAt: 1, userColor: 'w', level: 1, result: 'loss', reason: 'resign', startFen: START, moves: MOVES.split(' '), evals: EVALS, ...over };
   const r = new ReviewSession({
     record, onChange: (v) => views.push(v), onFilled: (g) => saved.push(g),
-    analyze: async (fen) => (await engine.analyze(fen, { depth: 12 }, { limit: false }))[0] ?? null,
+    analyze: async (pos) => (await engine.analyze(pos, { depth: 12 }, { limit: false }))[0] ?? null,
   });
   return { r, engine, saved, views };
 }
@@ -145,4 +145,33 @@ test('ask AI: my move asks about the position before it, a computer move about t
   expect(r.askAiText()).toContain('- 엔진 추천 수: d4 (평가 -4.00, 내 기준)');
   r.go(0);
   expect(r.askAiText()).not.toContain('둔 수:');
+});
+
+// The start position comes back after every four knight moves; the third time is a draw.
+const SHUFFLE = 'g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1'.split(' ');
+test('missing evaluations and tries are looked at with the moves that led there', async () => {
+  const moves = [...SHUFFLE, 'e7e5'];
+  const evals = [...moves.map(() => cp(0, 'a2a3')), null].map((e, i) => (e && i % 2 ? cp(0, 'a7a6') : e));
+  evals[6] = cp(500, 'e2e4');
+  evals[7] = cp(0, 'f6g8');
+  const { r, engine } = open({ moves, evals });
+  await r.fill();
+  expect(engine.calls.at(-1)!.pos).toEqual({ startFen: START, moves });
+  r.go(7);
+  expect(r.view().step?.text).toBe('상대가 같은 모양을 3번째로 만들어 무승부로 끝낼 수 있어요');
+  r.startRetry();
+  await r.tryMove(mv('d2d4'));
+  expect(engine.calls.at(-1)!.pos).toEqual({ startFen: START, moves: [...SHUFFLE.slice(0, 6), 'd2d4'] });
+});
+test('a try that repeats the position a third time counts as a draw', async () => {
+  const moves = [...SHUFFLE, 'f6g8'].slice(0, 7).concat('a7a6');
+  const evals = moves.map((_, i) => (i % 2 ? cp(-500, i === 7 ? 'a7a6' : 'b7b6') : cp(500, 'e2e4')));
+  // Black's move 8 was bad; trying f6g8 instead makes the third repetition.
+  evals[7] = cp(500, 'b7b6');
+  const { r, engine } = open({ userColor: 'b', moves, evals: [...evals, cp(500, 'e2e4')] });
+  r.go(8); r.startRetry();
+  const before = engine.calls.length;
+  await r.tryMove(mv('f6g8'));
+  expect(engine.calls.length).toBe(before);
+  expect(r.view().retry?.state).toBe('wrong');
 });

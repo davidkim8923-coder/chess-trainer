@@ -8,10 +8,14 @@ export interface EngineLine { multipv: number; depth: number; score: Score; move
 export type Eval = Pick<EngineLine, 'score' | 'move'>;
 export type StrengthSetting = { limit: false } | { limit: true; elo: number };
 export interface AnalyzeOptions { depth?: number; movetime?: number; multipv?: number }
+/** A position together with how it came about: repetitions cannot be told from a FEN alone. */
+export interface Position { startFen: string; moves: string[] }
 export interface Engine {
   init(): Promise<void>;
+  /** Makes the engine forget what it worked out in earlier games. */
+  newGame(): Promise<void>;
   /** Lines sorted by multipv. */
-  analyze(fen: string, opts: AnalyzeOptions, strength: StrengthSetting): Promise<EngineLine[]>;
+  analyze(pos: Position, opts: AnalyzeOptions, strength: StrengthSetting): Promise<EngineLine[]>;
 }
 export type Grade = 'good' | 'inaccuracy' | 'mistake' | 'blunder';
 export type HintCategory = 'mate' | 'save-piece' | 'win-material' | 'win-trade' | 'fork' | 'develop' | 'general';

@@ -1,4 +1,4 @@
-import type { AnalyzeOptions, Engine, EngineLine, StrengthSetting } from '../core/types';
+import type { AnalyzeOptions, Engine, EngineLine, Position, StrengthSetting } from '../core/types';
 import { parseBestMove, parseInfoLine } from './uci';
 
 export type UciPort = {
@@ -59,12 +59,18 @@ export class UciEngine implements Engine {
     });
   }
 
-  analyze(fen: string, opts: AnalyzeOptions, strength: StrengthSetting): Promise<EngineLine[]> {
+  newGame(): Promise<void> {
+    return this.enqueue(async () => {
+      await this.until(['ucinewgame', 'isready'], (l) => l === 'readyok', this.initTimeoutMs);
+    });
+  }
+
+  analyze(pos: Position, opts: AnalyzeOptions, strength: StrengthSetting): Promise<EngineLine[]> {
     return this.enqueue(async () => {
       const cmds = strength.limit
         ? ['setoption name UCI_LimitStrength value true', `setoption name UCI_Elo value ${strength.elo}`]
         : ['setoption name UCI_LimitStrength value false'];
-      cmds.push(`setoption name MultiPV value ${opts.multipv ?? 1}`, `position fen ${fen}`);
+      cmds.push(`setoption name MultiPV value ${opts.multipv ?? 1}`, `position fen ${pos.startFen}${pos.moves.length ? ` moves ${pos.moves.join(' ')}` : ''}`);
       cmds.push(opts.movetime != null ? `go movetime ${opts.movetime}` : `go depth ${opts.depth ?? 10}`);
       const latest = new Map<number, EngineLine>();
       const last = await this.until(cmds, (l) => l.startsWith('bestmove'), this.analyzeTimeoutMs, (l) => {

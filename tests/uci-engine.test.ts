@@ -28,6 +28,7 @@ class FakeWorker {
 }
 
 const FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const AT = { startFen: FEN, moves: [] };
 
 test('init waits for uciok and readyok', async () => {
   const w = new FakeWorker();
@@ -47,7 +48,7 @@ test('analyze sends strength, multipv, position and go in order and returns deep
   const e = new UciEngine(w);
   await e.init();
   w.sent = [];
-  const lines = await e.analyze(FEN, { depth: 12, multipv: 2 }, { limit: true, elo: 1600 });
+  const lines = await e.analyze(AT, { depth: 12, multipv: 2 }, { limit: true, elo: 1600 });
   expect(w.sent).toEqual([
     'setoption name UCI_LimitStrength value true',
     'setoption name UCI_Elo value 1600',
@@ -63,7 +64,7 @@ test('unlimited strength turns limit off and defaults multipv to 1; movetime is 
   const e = new UciEngine(w);
   await e.init();
   w.sent = [];
-  await e.analyze(FEN, { movetime: 700 }, { limit: false });
+  await e.analyze(AT, { movetime: 700 }, { limit: false });
   expect(w.sent).toEqual([
     'setoption name UCI_LimitStrength value false',
     'setoption name MultiPV value 1',
@@ -78,8 +79,8 @@ test('concurrent analyze calls are serialized', async () => {
   await e.init();
   w.autoReply = false;
   w.sent = [];
-  const a = e.analyze(FEN, { depth: 5 }, { limit: false });
-  const b = e.analyze(FEN, { depth: 6 }, { limit: false });
+  const a = e.analyze(AT, { depth: 5 }, { limit: false });
+  const b = e.analyze(AT, { depth: 6 }, { limit: false });
   await Promise.resolve(); await Promise.resolve();
   expect(w.sent.filter((c) => c.startsWith('go'))).toEqual(['go depth 5']);
   w.flushGo();
@@ -95,7 +96,7 @@ test('when engine reports no lines, falls back to bestmove as a single line', as
   w.goReplies.push(['bestmove g1f3']);
   const e = new UciEngine(w);
   await e.init();
-  const lines = await e.analyze(FEN, { depth: 1 }, { limit: false });
+  const lines = await e.analyze(AT, { depth: 1 }, { limit: false });
   expect(lines).toEqual([{ multipv: 1, depth: 0, score: { kind: 'cp', value: 0 }, move: 'g1f3', pv: ['g1f3'] }]);
 });
 
@@ -104,11 +105,11 @@ test('a worker error rejects the pending request and later ones fail fast', asyn
   const e = new UciEngine(w);
   await e.init();
   w.autoReply = false;
-  const a = e.analyze(FEN, { depth: 5 }, { limit: false });
+  const a = e.analyze(AT, { depth: 5 }, { limit: false });
   await Promise.resolve();
   w.emitError();
   await expect(a).rejects.toThrow();
-  await expect(e.analyze(FEN, { depth: 5 }, { limit: false })).rejects.toThrow();
+  await expect(e.analyze(AT, { depth: 5 }, { limit: false })).rejects.toThrow();
 });
 
 test('a request that never answers times out', async () => {
@@ -116,5 +117,26 @@ test('a request that never answers times out', async () => {
   const e = new UciEngine(w, { initTimeoutMs: 50, analyzeTimeoutMs: 50 });
   await e.init();
   w.autoReply = false;
-  await expect(e.analyze(FEN, { depth: 5 }, { limit: false })).rejects.toThrow(/timeout/);
+  await expect(e.analyze(AT, { depth: 5 }, { limit: false })).rejects.toThrow(/timeout/);
+});
+
+test('the moves so far are sent along, so the engine can see repetitions', async () => {
+  const w = new FakeWorker();
+  const e = new UciEngine(w);
+  await e.init();
+  await e.analyze({ startFen: FEN, moves: ['g1f3', 'g8f6'] }, { depth: 5 }, { limit: false });
+  expect(w.sent).toContain(`position fen ${FEN} moves g1f3 g8f6`);
+});
+test('newGame clears the engine and waits its turn', async () => {
+  const w = new FakeWorker();
+  const e = new UciEngine(w);
+  await e.init();
+  w.sent = []; w.autoReply = false;
+  const a = e.analyze(AT, { depth: 5 }, { limit: false });
+  const n = e.newGame();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(w.sent).not.toContain('ucinewgame');
+  w.flushGo();
+  await a; await n;
+  expect(w.sent.slice(-2)).toEqual(['ucinewgame', 'isready']);
 });

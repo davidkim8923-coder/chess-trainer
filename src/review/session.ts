@@ -3,9 +3,9 @@ import type { ControllerView } from '../app/controller';
 import { buildAskAiText } from '../coach/ask-ai';
 import { GRADE_LABEL } from '../coach/feedback';
 import { uciToMove } from '../coach/hints';
-import { moveText } from '../core/game';
+import { moveText, replay } from '../core/game';
 import { userCp } from '../core/score';
-import type { Eval, Grade, MoveInput } from '../core/types';
+import type { Eval, Grade, MoveInput, Position } from '../core/types';
 import type { GameRecord } from '../progress/games';
 import { buildReview, finalEval, gradeStep, terminalEval, type ReviewStep } from './review';
 
@@ -24,7 +24,7 @@ export interface ReviewView {
 
 type Deps = {
   record: GameRecord;
-  analyze: (fen: string) => Promise<Eval | null>;
+  analyze: (pos: Position) => Promise<Eval | null>;
   onChange: (v: ReviewView) => void;
   /** Called with the completed record after a missing evaluation was worked out. */
   onFilled: (g: GameRecord) => void;
@@ -104,7 +104,7 @@ export class ReviewSession {
   async tryMove(m: MoveInput): Promise<void> {
     if (this.retry?.state !== 'trying') return;
     const step = this.steps[this.index - 1];
-    const chess = new Chess(step.fenBefore);
+    const chess = replay(this.at(this.index - 1));
     let uci: string;
     try { const p = chess.move(m); uci = p.from + p.to + (p.promotion ?? ''); } catch { return this.emit(); }
     const fenAfter = chess.fen();
@@ -116,11 +116,14 @@ export class ReviewSession {
     if (uci === step.uci) return settle('wrong', step.grade, step.text || '게임에서 뒀던 수예요');
     settle('checking', null, '');
     const mine = this.retry;
+    const before = this.at(this.index - 1);
+    const line = { ...before, moves: [...before.moves, uci] };
     let after: Eval | null;
-    try { after = terminalEval(fenAfter) ?? await this.d.analyze(fenAfter); } catch { after = null; }
+    const draw: Eval | null = chess.isThreefoldRepetition() ? { score: { kind: 'cp', value: 0 }, move: '' } : null;
+    try { after = draw ?? terminalEval(fenAfter) ?? await this.d.analyze(line); } catch { after = null; }
     if (this.closed || this.retry !== mine) return;
     if (!after) return settle('failed', null, '');
-    const { grade, text } = gradeStep({ fenBefore: step.fenBefore, fenAfter, mover: step.color, before: step.best!, after, byComputer: false });
+    const { grade, text } = gradeStep({ fenBefore: step.fenBefore, fenAfter, line, mover: step.color, before: step.best!, after, byComputer: false });
     if (grade === 'good') settle('right', grade, '추천 수와는 다르지만 충분히 좋은 수예요');
     else settle('wrong', grade, text);
   }
@@ -135,7 +138,7 @@ export class ReviewSession {
     this.emit();
     for (const i of missing) {
       let found: Eval | null;
-      try { found = await this.d.analyze(fens[i]); } catch { this.fillFailed = true; break; }
+      try { found = await this.d.analyze(this.at(i)); } catch { this.fillFailed = true; break; }
       if (this.closed) return;
       if (!found) continue;
       this.record = { ...this.record, evals: this.record.evals.map((e, k) => (k === i ? { score: found.score, move: found.move } : e)) };
@@ -163,6 +166,9 @@ export class ReviewSession {
       review: { played: step ? `${step.byUser ? '여기서 내가 둔 수' : '컴퓨터가 방금 둔 수'}: ${step.san}${label}` : undefined },
     });
   }
+
+  /** The game after its first `n` moves. */
+  private at(n: number): Position { return { startFen: this.record.startFen, moves: this.record.moves.slice(0, n) }; }
 
   close(): void { this.closed = true; }
   private emit(): void { if (!this.closed) this.d.onChange(this.view()); }

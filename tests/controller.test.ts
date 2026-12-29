@@ -392,3 +392,27 @@ test('no review is offered when the browser refuses to save the game', async () 
   expect(c.view().phase).toBe('game-over');
   expect(c.view().reviewId).toBeNull();
 });
+
+test('the engine always gets the moves of the game, and is cleared for a new one', async () => {
+  const { c, engine } = setup();
+  await c.newGame('w');
+  expect(engine.newGames).toBe(1);
+  await c.userMove(mv('g1f3'));
+  expect(engine.calls.map((x) => x.pos.moves.length)).toEqual([0, 1, 1, 2]);
+  expect(engine.calls.every((x) => x.pos.startFen === START)).toBe(true);
+  await c.newGame('w');
+  expect(engine.newGames).toBe(2);
+});
+test('letting the computer repeat a third time in a won game is a mistake with its reason', async () => {
+  const { c, engine } = setup();
+  engine.respond(fenAfter('g1f3'), [line('g8f6')]);
+  engine.respond(fenAfter('g1f3 g8f6'), [line('e2e4')]);
+  engine.respond(fenAfter('g1f3 g8f6 f3g1'), [line('f6g8')]);
+  await c.newGame('w');
+  for (const m of ['g1f3', 'f3g1', 'g1f3']) await c.userMove(mv(m));
+  engine.respond(fenAfter('g1f3 g8f6'), [line('e2e4', 500)]);
+  (c as unknown as { enterUserTurn(): void }).enterUserTurn();
+  await c.userMove(mv('f3g1'));
+  expect(c.view().phase).toBe('awaiting-decision');
+  expect(c.view().feedback?.text).toBe('상대가 같은 모양을 3번째로 만들어 무승부로 끝낼 수 있어요');
+});
